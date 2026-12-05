@@ -173,8 +173,20 @@ docker-install: ## Verify Docker is installed and usable without sudo
 ci-image: docker-install ## Build the test/lint container (docker/ci.Dockerfile)
 	@docker image inspect orionhq-ci >/dev/null 2>&1 || docker build -t orionhq-ci -f docker/ci.Dockerfile docker
 
-docker-test: ci-image ## Run make install && make test inside a container
-	docker run --rm -u $$(id -u):$$(id -g) -e HOME=/tmp -e npm_config_cache=/tmp/.npm -v $(CURDIR):$(CURDIR) -w $(CURDIR) orionhq-ci sh -c 'make install && make test'
+TEST_NET := orionhq-test
+
+docker-test: ci-image ## Run make install && make test in a container, with throwaway Postgres + MinIO
+	@docker rm -f $(TEST_NET)-pg $(TEST_NET)-minio >/dev/null 2>&1; docker network rm $(TEST_NET) >/dev/null 2>&1; true
+	docker network create $(TEST_NET)
+	docker run -d --name $(TEST_NET)-pg --network $(TEST_NET) -e POSTGRES_USER=orionhq -e POSTGRES_PASSWORD=orionhq -e POSTGRES_DB=orionhq_test postgres:16-alpine
+	docker run -d --name $(TEST_NET)-minio --network $(TEST_NET) -e MINIO_ROOT_USER=orionhq -e MINIO_ROOT_PASSWORD=orionhq-dev-secret minio/minio:RELEASE.2024-12-18T13-15-44Z server /data
+	@rc=0; i=0; \
+	until docker exec $(TEST_NET)-pg pg_isready -h 127.0.0.1 -U orionhq >/dev/null 2>&1 && \
+	      docker exec $(TEST_NET)-minio mc alias set t http://127.0.0.1:9000 orionhq orionhq-dev-secret >/dev/null 2>&1; do \
+		i=$$((i+1)); [ $$i -lt 60 ] || { echo "ERROR: Postgres/MinIO not ready"; rc=1; break; }; sleep 1; done; \
+	[ $$rc -ne 0 ] || docker exec $(TEST_NET)-minio mc mb -p t/orionhq || rc=$$?; \
+	[ $$rc -ne 0 ] || docker run --rm --network $(TEST_NET) -u $$(id -u):$$(id -g) -e HOME=/tmp -e npm_config_cache=/tmp/.npm -v $(CURDIR):$(CURDIR) -w $(CURDIR) orionhq-ci sh -c 'make install && make test TEST_DATABASE_URL=postgresql+asyncpg://orionhq:orionhq@$(TEST_NET)-pg:5432/orionhq_test S3_ENDPOINT_URL=http://$(TEST_NET)-minio:9000' || rc=$$?; \
+	docker rm -f $(TEST_NET)-pg $(TEST_NET)-minio >/dev/null; docker network rm $(TEST_NET) >/dev/null; exit $$rc
 
 docker-lint: ci-image ## Run make install && make lint inside a container
 	docker run --rm -u $$(id -u):$$(id -g) -e HOME=/tmp -e npm_config_cache=/tmp/.npm -v $(CURDIR):$(CURDIR) -w $(CURDIR) orionhq-ci sh -c 'make install && make lint'
