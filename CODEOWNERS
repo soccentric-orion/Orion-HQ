@@ -1,0 +1,8 @@
+# CODEOWNERS — owners for pipeline files.
+# Pipeline changes (.basecamp.yml, Makefile, bootstrap.sh, ci/) require review.
+# Team handle: @soccentric-orion/platform  (adjust if the org uses a different team).
+*                @soccentric-orion/platform
+/.basecamp.yml   @soccentric-orion/platform
+/Makefile        @soccentric-orion/platform
+/bootstrap.sh    @soccentric-orion/platform
+/ci/             @soccentric-orion/platform
